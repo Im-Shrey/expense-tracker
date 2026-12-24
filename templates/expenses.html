@@ -33,6 +33,7 @@
                             <th>Description</th>
                             <th>Amount</th>
                             <th>Category</th>
+                            <th>Transaction Date</th>
                             <th>Date Added</th>
                             <th>Actions</th>
                         </tr>
@@ -44,6 +45,7 @@
                             <td>{{ expense['description'] }}</td>
                             <td>€{{ expense['amount'] }}</td>
                             <td>{{ expense['category'] }}</td>
+                            <td>{{ expense.transaction_date }}</td>
                             <td>{{ expense['created_at'] }}</td>
 
                             <td>

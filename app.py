@@ -2,6 +2,7 @@ from flask import Flask, render_template, request, redirect, url_for, flash
 from decimal import Decimal, InvalidOperation
 import sqlite3
 from pathlib import Path
+from datetime import datetime
 
 # Creating first application
 app = Flask(__name__)
@@ -12,23 +13,46 @@ DB_PATH = Path("database/expenses.db")
 
 
 def init_db():
-
     DB_PATH.parent.mkdir(exist_ok=True)
 
     connection = sqlite3.connect(DB_PATH)
 
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS expenses (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            description TEXT NOT NULL,
-            amount TEXT NOT NULL,
-            category TEXT NOT NULL,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
+    try:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                description TEXT NOT NULL,
+                amount TEXT NOT NULL,
+                category TEXT NOT NULL,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
 
-    connection.commit()
-    connection.close()
+        # Check whether transaction_date already exists
+        columns = connection.execute(
+            "PRAGMA table_info(expenses)"
+        ).fetchall()
+
+        column_names = [column[1] for column in columns]
+
+        # Add the new column if it does not exist
+        if "transaction_date" not in column_names:
+            connection.execute("""
+                ALTER TABLE expenses
+                ADD COLUMN transaction_date TEXT
+            """)
+
+        # Use the original creation date for existing records
+        connection.execute("""
+            UPDATE expenses
+            SET transaction_date = DATE(created_at)
+            WHERE transaction_date IS NULL
+        """)
+
+        connection.commit()
+
+    finally:
+        connection.close()
 
 # Defining the home page
 @app.route("/")
@@ -57,6 +81,7 @@ def add_expense():
         description = request.form.get("description", "").strip()
         amount_input = request.form.get("amount", "").strip()
         category = request.form.get("category", "")
+        transaction_date = request.form.get("transaction_date", "").strip()
 
         errors = []
 
@@ -83,6 +108,14 @@ def add_expense():
             "Shopping",
             "Entertainment"
         ]
+        
+        try:
+            transaction_date = datetime.strptime(
+                transaction_date,
+                "%Y-%m-%d"
+            ).date()
+        except ValueError:
+            errors.append("Please enter a valid transaction date.")
 
         if category not in allowed_categories:
             errors.append("Please select a valid category.")
@@ -101,10 +134,11 @@ def add_expense():
         try:
             connection.execute(
                 """
-                INSERT INTO expenses (description, amount, category)
-                VALUES (?, ?, ?)
+                INSERT INTO expenses
+                (description, amount, category, transaction_date)
+                VALUES (?, ?, ?, ?)
                 """,
-                (description, str(amount), category)
+                (description, str(amount), category, transaction_date.isoformat())
             )
 
             connection.commit()
@@ -160,6 +194,10 @@ def edit_expense(expense_id):
         description = request.form.get("description", "").strip()
         amount_input = request.form.get("amount", "").strip()
         category = request.form.get("category", "")
+        transaction_date = request.form.get("transaction_date", "").strip()
+        transaction_date_input = request.form.get(
+            "transaction_date", ""
+        ).strip()
 
         errors = []
 
@@ -183,11 +221,21 @@ def edit_expense(expense_id):
 
         if category not in allowed_categories:
             errors.append("Please select a valid category.")
+            
+        try:
+            transaction_date = datetime.strptime(
+                transaction_date_input,
+                "%Y-%m-%d"
+            ).date()
+        except ValueError:
+            transaction_date = None
+            errors.append("Please enter a valid transaction date.")
 
         form_data = {
             "description": description,
             "amount": amount_input,
-            "category": category
+            "category": category,
+            "transaction_date": transaction_date_input
         }
 
         if errors:
@@ -204,10 +252,19 @@ def edit_expense(expense_id):
             connection.execute(
                 """
                 UPDATE expenses
-                SET description = ?, amount = ?, category = ?
+                SET description = ?,
+                    amount = ?,
+                    category = ?,
+                    transaction_date = ?
                 WHERE id = ?
                 """,
-                (description, str(amount), category, expense_id)
+                (
+                    description,
+                    str(amount),
+                    category,
+                    transaction_date.isoformat(),
+                    expense_id
+                )
             )
 
             connection.commit()
