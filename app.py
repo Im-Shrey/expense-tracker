@@ -155,13 +155,54 @@ def add_expense():
 @app.route("/expenses")
 def view_expenses():
 
+    sort_by = request.args.get("sort_by", "transaction_date")
+    sort_order = request.args.get("sort_order", "DESC")
+    category = request.args.get("category", "all")
+
+    allowed_columns = [
+        "transaction_date",
+        "created_at"
+    ]
+
+    allowed_orders = [
+        "ASC",
+        "DESC"
+    ]
+
+    allowed_categories = [
+        "Food",
+        "Transport",
+        "Education",
+        "Shopping",
+        "Entertainment"
+    ]
+
+    if sort_by not in allowed_columns:
+        sort_by = "transaction_date"
+
+    if sort_order not in allowed_orders:
+        sort_order = "DESC"
+
+    if category != "all" and category not in allowed_categories:
+        category = "all"
+
     connection = sqlite3.connect(DB_PATH)
 
     try:
         connection.row_factory = sqlite3.Row
 
+        query = "SELECT * FROM expenses"
+        parameters = []
+
+        if category != "all":
+            query += " WHERE category = ?"
+            parameters.append(category)
+
+        query += f" ORDER BY {sort_by} {sort_order}, id DESC"
+
         expenses = connection.execute(
-            "SELECT * FROM expenses ORDER BY id DESC"
+            query,
+            parameters
         ).fetchall()
 
     finally:
@@ -169,7 +210,10 @@ def view_expenses():
 
     return render_template(
         "expenses.html",
-        expenses=expenses
+        expenses=expenses,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        category=category
     )
     
 @app.route("/edit-expense/<int:expense_id>", methods=["GET", "POST"])

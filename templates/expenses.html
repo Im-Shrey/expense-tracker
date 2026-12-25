@@ -20,6 +20,101 @@
         </a>
     </div>
 
+    <form method="GET" action="{{ url_for('view_expenses') }}"
+        class="row g-3 mb-4">
+
+        <!-- Sort By -->
+        <div class="col-md-4">
+            <label for="sort_by" class="form-label">
+                Sort By
+            </label>
+
+            <select name="sort_by" id="sort_by" class="form-select">
+
+                <option value="transaction_date"
+                    {% if sort_by == "transaction_date" %}selected{% endif %}>
+                    Transaction Date
+                </option>
+
+                <option value="created_at"
+                    {% if sort_by == "created_at" %}selected{% endif %}>
+                    Creation Date
+                </option>
+
+            </select>
+        </div>
+
+        <!-- Sort Order -->
+        <div class="col-md-3">
+            <label for="sort_order" class="form-label">
+                Order
+            </label>
+
+            <select name="sort_order" id="sort_order" class="form-select">
+
+                <option value="DESC"
+                    {% if sort_order == "DESC" %}selected{% endif %}>
+                    Newest First
+                </option>
+
+                <option value="ASC"
+                    {% if sort_order == "ASC" %}selected{% endif %}>
+                    Oldest First
+                </option>
+
+            </select>
+        </div>
+
+        <!-- Category Filter -->
+        <div class="col-md-3">
+            <label for="category" class="form-label">
+                Category
+            </label>
+
+            <select name="category" id="category" class="form-select">
+
+                <option value="all"
+                    {% if category == "all" %}selected{% endif %}>
+                    All Categories
+                </option>
+
+                <option value="Food"
+                    {% if category == "Food" %}selected{% endif %}>
+                    Food
+                </option>
+
+                <option value="Transport"
+                    {% if category == "Transport" %}selected{% endif %}>
+                    Transport
+                </option>
+
+                <option value="Education"
+                    {% if category == "Education" %}selected{% endif %}>
+                    Education
+                </option>
+
+                <option value="Shopping"
+                    {% if category == "Shopping" %}selected{% endif %}>
+                    Shopping
+                </option>
+
+                <option value="Entertainment"
+                    {% if category == "Entertainment" %}selected{% endif %}>
+                    Entertainment
+                </option>
+
+            </select>
+        </div>
+
+        <!-- Apply Button -->
+        <div class="col-md-2 d-flex align-items-end">
+            <button type="submit" class="btn btn-primary w-100">
+                Apply
+            </button>
+        </div>
+
+    </form>
+
     {% if expenses %}
 
     <div class="card shadow-sm">
