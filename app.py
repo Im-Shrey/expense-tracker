@@ -152,12 +152,16 @@ def add_expense():
 
     return render_template("add_expense.html")
 
+
 @app.route("/expenses")
 def view_expenses():
 
     sort_by = request.args.get("sort_by", "transaction_date")
     sort_order = request.args.get("sort_order", "DESC")
     category = request.args.get("category", "all")
+
+    start_date = request.args.get("start_date", "").strip()
+    end_date = request.args.get("end_date", "").strip()
 
     allowed_columns = [
         "transaction_date",
@@ -186,24 +190,53 @@ def view_expenses():
     if category != "all" and category not in allowed_categories:
         category = "all"
 
+    errors = []
+
+    # Validate date inputs
+    try:
+        if start_date:
+            datetime.strptime(start_date, "%Y-%m-%d")
+    except ValueError:
+        errors.append("Please enter a valid start date.")
+
+    try:
+        if end_date:
+            datetime.strptime(end_date, "%Y-%m-%d")
+    except ValueError:
+        errors.append("Please enter a valid end date.")
+
+    if start_date and end_date and start_date > end_date:
+        errors.append("Start date cannot be after end date.")
+
     connection = sqlite3.connect(DB_PATH)
 
     try:
         connection.row_factory = sqlite3.Row
 
-        query = "SELECT * FROM expenses"
+        query = "SELECT * FROM expenses WHERE 1=1"
         parameters = []
 
         if category != "all":
-            query += " WHERE category = ?"
+            query += " AND category = ?"
             parameters.append(category)
 
-        query += f" ORDER BY {sort_by} {sort_order}, id DESC"
+        if start_date:
+            query += " AND transaction_date >= ?"
+            parameters.append(start_date)
 
-        expenses = connection.execute(
-            query,
-            parameters
-        ).fetchall()
+        if end_date:
+            query += " AND transaction_date <= ?"
+            parameters.append(end_date)
+
+        if errors:
+            expenses = []
+        else:
+            query += f" ORDER BY {sort_by} {sort_order}, id DESC"
+
+            expenses = connection.execute(
+                query,
+                parameters
+            ).fetchall()
 
     finally:
         connection.close()
@@ -213,7 +246,10 @@ def view_expenses():
         expenses=expenses,
         sort_by=sort_by,
         sort_order=sort_order,
-        category=category
+        category=category,
+        start_date=start_date,
+        end_date=end_date,
+        errors=errors
     )
     
 @app.route("/edit-expense/<int:expense_id>", methods=["GET", "POST"])
