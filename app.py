@@ -28,21 +28,28 @@ def init_db():
             )
         """)
 
-        # Check whether transaction_date already exists
+        # Check existing database columns
         columns = connection.execute(
             "PRAGMA table_info(expenses)"
         ).fetchall()
 
         column_names = [column[1] for column in columns]
 
-        # Add the new column if it does not exist
+        # Add transaction_date if it does not exist
         if "transaction_date" not in column_names:
             connection.execute("""
                 ALTER TABLE expenses
                 ADD COLUMN transaction_date TEXT
             """)
 
-        # Use the original creation date for existing records
+        # Add transaction_type if it does not exist
+        if "transaction_type" not in column_names:
+            connection.execute("""
+                ALTER TABLE expenses
+                ADD COLUMN transaction_type TEXT NOT NULL DEFAULT 'expense'
+            """)
+
+        # Fill missing transaction dates for existing records
         connection.execute("""
             UPDATE expenses
             SET transaction_date = DATE(created_at)
@@ -73,21 +80,61 @@ def home():
         categories = categories
     )
     
+
 @app.route("/add-expense", methods=["GET", "POST"])
 def add_expense():
 
+    # Predefined categories
+    expense_categories = [
+        "Food",
+        "Transport",
+        "Education",
+        "Shopping",
+        "Entertainment",
+        "Healthcare",
+        "Utilities",
+        "Other Expenses"
+    ]
+
+    income_categories = [
+        "Salary",
+        "Freelancing",
+        "Business",
+        "Investment Returns",
+        "Interest",
+        "Refunds",
+        "Other Income"
+    ]
+
     if request.method == "POST":
 
-        description = request.form.get("description", "").strip()
-        amount_input = request.form.get("amount", "").strip()
+        description = request.form.get(
+            "description", ""
+        ).strip()
+
+        amount_input = request.form.get(
+            "amount", ""
+        ).strip()
+
         category = request.form.get("category", "")
-        transaction_date = request.form.get("transaction_date", "").strip()
+
+        transaction_type = request.form.get(
+            "transaction_type", "expense"
+        ).strip()
+
+        transaction_date_input = request.form.get(
+            "transaction_date", ""
+        ).strip()
 
         errors = []
 
         # Validate description
         if not description:
             errors.append("Description cannot be empty.")
+
+        # Validate transaction type
+        if transaction_type not in ["income", "expense"]:
+            errors.append("Please select a valid transaction type.")
 
         # Validate amount
         try:
@@ -100,25 +147,25 @@ def add_expense():
             amount = None
             errors.append("Please enter a valid amount.")
 
-        # Validate category
-        allowed_categories = [
-            "Food",
-            "Transport",
-            "Education",
-            "Shopping",
-            "Entertainment"
-        ]
-        
-        try:
-            transaction_date = datetime.strptime(
-                transaction_date,
-                "%Y-%m-%d"
-            ).date()
-        except ValueError:
-            errors.append("Please enter a valid transaction date.")
+        # Validate category according to transaction type
+        if transaction_type == "expense":
+            allowed_categories = expense_categories
+        else:
+            allowed_categories = income_categories
 
         if category not in allowed_categories:
             errors.append("Please select a valid category.")
+
+        # Validate transaction date
+        try:
+            transaction_date = datetime.strptime(
+                transaction_date_input,
+                "%Y-%m-%d"
+            ).date()
+
+        except ValueError:
+            transaction_date = None
+            errors.append("Please enter a valid transaction date.")
 
         # Display errors if validation fails
         if errors:
@@ -127,31 +174,44 @@ def add_expense():
                 errors=errors
             )
 
-        # Display submitted information
-        # Save expense in database
+        # Save transaction in database
         connection = sqlite3.connect(DB_PATH)
 
         try:
             connection.execute(
                 """
                 INSERT INTO expenses
-                (description, amount, category, transaction_date)
-                VALUES (?, ?, ?, ?)
+                (
+                    description,
+                    amount,
+                    category,
+                    transaction_type,
+                    transaction_date
+                )
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (description, str(amount), category, transaction_date.isoformat())
+                (
+                    description,
+                    str(amount),
+                    category,
+                    transaction_type,
+                    transaction_date.isoformat()
+                )
             )
 
             connection.commit()
 
         finally:
             connection.close()
-            
-        flash("Expense added successfully!", "success")
+
+        flash(
+            f"{transaction_type.capitalize()} added successfully!",
+            "success"
+        )
 
         return redirect(url_for("view_expenses"))
 
     return render_template("add_expense.html")
-
 
 @app.route("/expenses")
 def view_expenses():
