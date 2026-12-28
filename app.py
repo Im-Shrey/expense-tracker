@@ -1,13 +1,22 @@
-from flask import Flask, render_template, request, redirect, url_for, flash
+from flask import Flask, render_template, request, redirect, url_for, flash, session
 from decimal import Decimal, InvalidOperation
+import os
 import sqlite3
 from pathlib import Path
 from datetime import datetime
+from werkzeug.security import generate_password_hash, check_password_hash
 
 # Creating first application
 app = Flask(__name__)
 
-app.secret_key = "afyZ9ohgiew*ppi9@kfldajkx"
+app.secret_key = os.environ.get("FLASK_SECRET_KEY")
+
+if not app.secret_key:
+    raise RuntimeError(
+        "FLASK_SECRET_KEY environment variable is not set."
+    )
+
+# app.secret_key = "afyZ9ohgiew*ppi9@kfldjrughf"
 
 DB_PATH = Path("database/expenses.db")
 
@@ -24,6 +33,17 @@ def init_db():
                 description TEXT NOT NULL,
                 amount TEXT NOT NULL,
                 category TEXT NOT NULL,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        
+        # Create users table
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                password_hash TEXT NOT NULL,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
         """)
@@ -60,6 +80,200 @@ def init_db():
 
     finally:
         connection.close()
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+
+    if request.method == "POST":
+
+        username = request.form.get(
+            "username", ""
+        ).strip()
+
+        email = request.form.get(
+            "email", ""
+        ).strip().lower()
+
+        password = request.form.get(
+            "password", ""
+        )
+
+        confirm_password = request.form.get(
+            "confirm_password", ""
+        )
+
+        errors = []
+
+        # Validate username
+        if not username:
+            errors.append("Username cannot be empty.")
+
+        # Validate email
+        if not email or "@" not in email:
+            errors.append("Please enter a valid email address.")
+
+        # Validate password
+        if len(password) < 8:
+            errors.append("Password must contain at least 8 characters.")
+
+        # Confirm password
+        if password != confirm_password:
+            errors.append("Passwords do not match.")
+
+        if errors:
+            return render_template(
+                "register.html",
+                errors=errors,
+                username=username,
+                email=email
+            )
+
+        # Hash the password
+        password_hash = generate_password_hash(password)
+
+        connection = sqlite3.connect(DB_PATH)
+
+        try:
+            cursor = connection.execute(
+                """
+                INSERT INTO users
+                (username, email, password_hash)
+                VALUES (?, ?, ?)
+                """,
+                (
+                    username,
+                    email,
+                    password_hash
+                )
+            )
+
+            connection.commit()
+
+            # Get the newly registered user's ID
+            user_id = cursor.lastrowid
+
+        except sqlite3.IntegrityError:
+
+            flash(
+                "Username or email already exists.",
+                "danger"
+            )
+
+            return render_template(
+                "register.html",
+                username=username,
+                email=email
+            )
+
+        finally:
+            connection.close()
+
+        # Automatically log in the newly registered user
+        session.clear()
+
+        session["user_id"] = user_id
+        session["username"] = username
+
+        flash(
+            "Registration successful! Welcome to your dashboard.",
+            "success"
+        )
+
+        return redirect("/")
+
+        # return redirect(url_for("login"))
+
+    return render_template("register.html")
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+
+    if request.method == "POST":
+
+        login_identifier = request.form.get(
+            "username_or_email", ""
+        ).strip()
+
+        password = request.form.get(
+            "password", ""
+        )
+
+        if not login_identifier or not password:
+
+            flash(
+                "Please enter your username/email and password.",
+                "danger"
+            )
+
+            return render_template(
+                "login.html",
+                username_or_email=login_identifier
+            )
+
+        connection = sqlite3.connect(DB_PATH)
+
+        connection.row_factory = sqlite3.Row
+
+        try:
+
+            user = connection.execute(
+                """
+                SELECT id, username, email, password_hash
+                FROM users
+                WHERE username = ? COLLATE NOCASE
+                   OR email = ? COLLATE NOCASE
+                """,
+                (
+                    login_identifier,
+                    login_identifier
+                )
+            ).fetchone()
+
+        finally:
+            connection.close()
+
+        # Verify the user's password
+        if user is None or not check_password_hash(
+            user["password_hash"],
+            password
+        ):
+
+            flash(
+                "Invalid username/email or password.",
+                "danger"
+            )
+
+            return render_template(
+                "login.html",
+                username_or_email=login_identifier
+            )
+
+        # Create a new login session
+        session.clear()
+
+        session["user_id"] = user["id"]
+        session["username"] = user["username"]
+
+        flash(
+            "Login successful! Welcome back.",
+            "success"
+        )
+
+        return redirect("/")
+
+    return render_template("login.html")
+
+@app.route("/logout", methods=["POST"])
+def logout():
+
+    session.clear()
+
+    flash(
+        "You have been logged out successfully.",
+        "success"
+    )
+
+    return redirect(url_for("login"))
 
 # Defining the home page
 @app.route("/")
