@@ -4,6 +4,7 @@ import os
 import sqlite3
 from pathlib import Path
 from datetime import datetime
+from functools import wraps
 from werkzeug.security import generate_password_hash, check_password_hash
 
 # Creating first application
@@ -16,10 +17,24 @@ if not app.secret_key:
         "FLASK_SECRET_KEY environment variable is not set."
     )
 
-# app.secret_key = "afyZ9ohgiew*ppi9@kfldjrughf"
-
 DB_PATH = Path("database/expenses.db")
 
+def login_required(function):
+
+    @wraps(function)
+    def decorated_function(*args, **kwargs):
+
+        if "user_id" not in session:
+            flash(
+                "Please log in to continue.",
+                "warning"
+            )
+
+            return redirect(url_for("login"))
+
+        return function(*args, **kwargs)
+
+    return decorated_function
 
 def init_db():
     DB_PATH.parent.mkdir(exist_ok=True)
@@ -54,6 +69,28 @@ def init_db():
         ).fetchall()
 
         column_names = [column[1] for column in columns]
+        
+                # Add user_id to expenses if it does not exist
+        if "user_id" not in column_names:
+            connection.execute("""
+                ALTER TABLE expenses
+                ADD COLUMN user_id INTEGER
+            """)
+
+        # Assign existing transactions to the first registered user
+        first_user = connection.execute("""
+            SELECT id
+            FROM users
+            ORDER BY id
+            LIMIT 1
+        """).fetchone()
+
+        if first_user:
+            connection.execute("""
+                UPDATE expenses
+                SET user_id = ?
+                WHERE user_id IS NULL
+            """, (first_user[0],))
 
         # Add transaction_date if it does not exist
         if "transaction_date" not in column_names:
@@ -277,6 +314,7 @@ def logout():
 
 # Defining the home page
 @app.route("/")
+@login_required
 def home():
     app_name = "Python Expense Tracker"
     
@@ -296,7 +334,13 @@ def home():
     
 
 @app.route("/add-expense", methods=["GET", "POST"])
+@login_required
 def add_expense():
+    
+    # Ensure the user is logged in
+    if "user_id" not in session:
+        flash("Please log in to continue.", "warning")
+        return redirect(url_for("login"))
 
     # Predefined categories
     expense_categories = [
@@ -396,15 +440,17 @@ def add_expense():
                 """
                 INSERT INTO expenses
                 (
+                    user_id,
                     description,
                     amount,
                     category,
                     transaction_type,
                     transaction_date
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    session["user_id"],
                     description,
                     str(amount),
                     category,
@@ -428,7 +474,13 @@ def add_expense():
     return render_template("add_expense.html")
 
 @app.route("/expenses")
+@login_required
 def view_expenses():
+    
+    # Ensure the user is logged in
+    if "user_id" not in session:
+        flash("Please log in to view your expenses.", "warning")
+        return redirect(url_for("login"))
 
     sort_by = request.args.get("sort_by", "transaction_date")
     sort_order = request.args.get("sort_order", "DESC")
@@ -487,8 +539,9 @@ def view_expenses():
     try:
         connection.row_factory = sqlite3.Row
 
-        query = "SELECT * FROM expenses WHERE 1=1"
-        parameters = []
+        # Retrieve only the logged-in user's transactions
+        query = "SELECT * FROM expenses WHERE user_id = ?"
+        parameters = [session["user_id"]]
 
         if category != "all":
             query += " AND category = ?"
@@ -526,38 +579,86 @@ def view_expenses():
         errors=errors
     )
     
+
 @app.route("/edit-expense/<int:expense_id>", methods=["GET", "POST"])
+@login_required
 def edit_expense(expense_id):
 
+    # Predefined categories
+    expense_categories = [
+        "Food",
+        "Transport",
+        "Education",
+        "Shopping",
+        "Entertainment",
+        "Healthcare",
+        "Utilities",
+        "Other Expenses"
+    ]
+
+    income_categories = [
+        "Salary",
+        "Freelancing",
+        "Business",
+        "Investment Returns",
+        "Interest",
+        "Refunds",
+        "Other Income"
+    ]
+
+    # Retrieve the transaction belonging to the logged-in user
     connection = sqlite3.connect(DB_PATH)
     connection.row_factory = sqlite3.Row
 
     try:
         expense = connection.execute(
-            "SELECT * FROM expenses WHERE id = ?",
-            (expense_id,)
+            """
+            SELECT *
+            FROM expenses
+            WHERE id = ? AND user_id = ?
+            """,
+            (expense_id, session["user_id"])
         ).fetchone()
+
     finally:
         connection.close()
 
     if expense is None:
-        return "Expense not found", 404
+        return "Transaction not found", 404
 
     if request.method == "POST":
 
-        description = request.form.get("description", "").strip()
-        amount_input = request.form.get("amount", "").strip()
-        category = request.form.get("category", "")
-        transaction_date = request.form.get("transaction_date", "").strip()
+        description = request.form.get(
+            "description", ""
+        ).strip()
+
+        amount_input = request.form.get(
+            "amount", ""
+        ).strip()
+
+        category = request.form.get(
+            "category", ""
+        )
+
+        transaction_type = request.form.get(
+            "transaction_type", ""
+        ).strip()
+
         transaction_date_input = request.form.get(
             "transaction_date", ""
         ).strip()
 
         errors = []
 
+        # Validate description
         if not description:
             errors.append("Description cannot be empty.")
 
+        # Validate transaction type
+        if transaction_type not in ["income", "expense"]:
+            errors.append("Please select a valid transaction type.")
+
+        # Validate amount
         try:
             amount = Decimal(amount_input)
 
@@ -568,27 +669,32 @@ def edit_expense(expense_id):
             amount = None
             errors.append("Please enter a valid amount.")
 
-        allowed_categories = [
-            "Food", "Transport", "Education",
-            "Shopping", "Entertainment"
-        ]
+        # Validate category according to transaction type
+        if transaction_type == "expense":
+            allowed_categories = expense_categories
+        else:
+            allowed_categories = income_categories
 
         if category not in allowed_categories:
             errors.append("Please select a valid category.")
-            
+
+        # Validate transaction date
         try:
             transaction_date = datetime.strptime(
                 transaction_date_input,
                 "%Y-%m-%d"
             ).date()
+
         except ValueError:
             transaction_date = None
             errors.append("Please enter a valid transaction date.")
 
+        # Preserve submitted values if validation fails
         form_data = {
             "description": description,
             "amount": amount_input,
             "category": category,
+            "transaction_type": transaction_type,
             "transaction_date": transaction_date_input
         }
 
@@ -597,9 +703,12 @@ def edit_expense(expense_id):
                 "edit_expense.html",
                 expense=expense,
                 errors=errors,
-                form_data=form_data
+                form_data=form_data,
+                expense_categories=expense_categories,
+                income_categories=income_categories
             )
 
+        # Update transaction
         connection = sqlite3.connect(DB_PATH)
 
         try:
@@ -609,15 +718,18 @@ def edit_expense(expense_id):
                 SET description = ?,
                     amount = ?,
                     category = ?,
+                    transaction_type = ?,
                     transaction_date = ?
-                WHERE id = ?
+                WHERE id = ? AND user_id = ?
                 """,
                 (
                     description,
                     str(amount),
                     category,
+                    transaction_type,
                     transaction_date.isoformat(),
-                    expense_id
+                    expense_id,
+                    session["user_id"]
                 )
             )
 
@@ -625,26 +737,38 @@ def edit_expense(expense_id):
 
         finally:
             connection.close()
-            
-        flash("Expense updated successfully!", "success")
+
+        flash("Transaction updated successfully!", "success")
 
         return redirect(url_for("view_expenses"))
 
     return render_template(
         "edit_expense.html",
-        expense=expense
+        expense=expense,
+        expense_categories=expense_categories,
+        income_categories=income_categories
     )
     
 @app.route("/delete-expense/<int:expense_id>", methods=["GET", "POST"])
+@login_required
 def delete_expense(expense_id):
+    
+    # Ensure the user is logged in
+    if "user_id" not in session:
+        flash("Please log in to continue.", "warning")
+        return redirect(url_for("login"))
 
     connection = sqlite3.connect(DB_PATH)
     connection.row_factory = sqlite3.Row
 
     try:
         expense = connection.execute(
-            "SELECT * FROM expenses WHERE id = ?",
-            (expense_id,)
+            """
+            SELECT *
+            FROM expenses
+            WHERE id = ? AND user_id = ?
+            """,
+            (expense_id, session["user_id"])
         ).fetchone()
     finally:
         connection.close()
@@ -658,8 +782,11 @@ def delete_expense(expense_id):
 
         try:
             connection.execute(
-                "DELETE FROM expenses WHERE id = ?",
-                (expense_id,)
+                """
+                DELETE FROM expenses
+                WHERE id = ? AND user_id = ?
+                """,
+                (expense_id, session["user_id"])
             )
 
             connection.commit()

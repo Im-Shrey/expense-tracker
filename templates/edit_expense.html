@@ -41,6 +41,42 @@
 
                         <form method="POST">
 
+                            <!-- Transaction Type -->
+                            <div class="mb-3">
+
+                                <label for="transaction_type" class="form-label">
+                                    Transaction Type
+                                </label>
+
+                                <select
+                                    class="form-select"
+                                    id="transaction_type"
+                                    name="transaction_type"
+                                    required
+                                >
+
+                                    <option
+                                        value="expense"
+                                        {% if (form_data.transaction_type if form_data else expense['transaction_type']) == "expense" %}
+                                            selected
+                                        {% endif %}
+                                    >
+                                        Expense
+                                    </option>
+
+                                    <option
+                                        value="income"
+                                        {% if (form_data.transaction_type if form_data else expense['transaction_type']) == "income" %}
+                                            selected
+                                        {% endif %}
+                                    >
+                                        Income
+                                    </option>
+
+                                </select>
+
+                            </div>
+
                             <div class="mb-3">
                                 <label for="description" class="form-label">
                                     Description
@@ -73,7 +109,9 @@
                                 >
                             </div>
 
+                            <!-- Category -->
                             <div class="mb-4">
+
                                 <label for="category" class="form-label">
                                     Category
                                 </label>
@@ -84,17 +122,8 @@
                                     name="category"
                                     required
                                 >
-                                    {% for item in ["Food", "Transport", "Education", "Shopping", "Entertainment"] %}
-                                        <option
-                                            value="{{ item }}"
-                                            {% if (form_data.category if form_data else expense['category']) == item %}
-                                                selected
-                                            {% endif %}
-                                        >
-                                            {{ item }}
-                                        </option>
-                                    {% endfor %}
                                 </select>
+
                             </div>
 
                             <div class="mb-3">
@@ -124,6 +153,68 @@
             </div>
         </div>
     </div>
+
+    <script>
+
+        // Predefined categories
+        const expenseCategories = {{ expense_categories | tojson }};
+
+        const incomeCategories = {{ income_categories | tojson }};
+
+        // Get HTML elements
+        const transactionType =
+            document.getElementById("transaction_type");
+
+        const categoryDropdown =
+            document.getElementById("category");
+
+        // Previously selected category
+        const selectedCategory = {{ (
+            form_data['category'] if form_data else expense['category']
+        ) | tojson }};
+
+        // Update categories according to transaction type
+        function updateCategories() {
+
+            let categories;
+
+            if (transactionType.value === "expense") {
+                categories = expenseCategories;
+            } else {
+                categories = incomeCategories;
+            }
+
+            // Clear existing options
+            categoryDropdown.innerHTML = "";
+
+            // Add category options
+            categories.forEach(function(category) {
+
+                const option = document.createElement("option");
+
+                option.value = category;
+                option.textContent = category;
+
+                if (category === selectedCategory) {
+                    option.selected = true;
+                }
+
+                categoryDropdown.appendChild(option);
+
+            });
+
+        }
+
+        // Update categories when transaction type changes
+        transactionType.addEventListener(
+            "change",
+            updateCategories
+        );
+
+        // Display correct categories when page loads
+        updateCategories();
+
+    </script>
 
     {% endblock %}
 
