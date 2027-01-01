@@ -62,36 +62,62 @@
             <label for="category" class="form-label">Category</label>
 
             <select name="category" id="category" class="form-select">
+
                 <option value="all"
                     {% if category == "all" %}selected{% endif %}>
                     All Categories
                 </option>
 
-                <option value="Food"
-                    {% if category == "Food" %}selected{% endif %}>
-                    Food
-                </option>
+                {% for item in available_categories %}
 
-                <option value="Transport"
-                    {% if category == "Transport" %}selected{% endif %}>
-                    Transport
-                </option>
+                    <option
+                        value="{{ item }}"
+                        {% if category == item %}selected{% endif %}
+                    >
+                        {{ item }}
+                    </option>
 
-                <option value="Education"
-                    {% if category == "Education" %}selected{% endif %}>
-                    Education
-                </option>
+                {% endfor %}
 
-                <option value="Shopping"
-                    {% if category == "Shopping" %}selected{% endif %}>
-                    Shopping
-                </option>
-
-                <option value="Entertainment"
-                    {% if category == "Entertainment" %}selected{% endif %}>
-                    Entertainment
-                </option>
             </select>
+        </div>
+
+        <!-- Transaction Type -->
+        <div class="col-md-2">
+
+            <label for="transaction_type" class="form-label">
+                Type
+            </label>
+
+            <select
+                name="transaction_type"
+                id="transaction_type"
+                class="form-select"
+            >
+
+                <option
+                    value="all"
+                    {% if transaction_type == "all" %}selected{% endif %}
+                >
+                    All Types
+                </option>
+
+                <option
+                    value="expense"
+                    {% if transaction_type == "expense" %}selected{% endif %}
+                >
+                    Expense
+                </option>
+
+                <option
+                    value="income"
+                    {% if transaction_type == "income" %}selected{% endif %}
+                >
+                    Income
+                </option>
+
+            </select>
+
         </div>
 
         <!-- Start Date -->

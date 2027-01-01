@@ -36,6 +36,76 @@ def login_required(function):
 
     return decorated_function
 
+# Predefined transaction categories
+PREDEFINED_CATEGORIES = {
+    "expense": [
+        "Food",
+        "Transport",
+        "Education",
+        "Shopping",
+        "Entertainment",
+        "Healthcare",
+        "Utilities",
+        "Other Expenses"
+    ],
+
+    "income": [
+        "Salary",
+        "Freelancing",
+        "Business",
+        "Investment Returns",
+        "Interest",
+        "Refunds",
+        "Other Income"
+    ]
+}
+
+
+def get_categories_for_user(user_id, transaction_type):
+
+    # Get predefined categories
+    predefined = PREDEFINED_CATEGORIES.get(
+        transaction_type, []
+    )
+
+    connection = sqlite3.connect(DB_PATH)
+
+    try:
+
+        custom_categories = connection.execute(
+            """
+            SELECT name
+            FROM categories
+            WHERE user_id = ?
+              AND transaction_type = ?
+            ORDER BY name
+            """,
+            (user_id, transaction_type)
+        ).fetchall()
+
+    finally:
+        connection.close()
+
+    # Combine predefined and custom categories
+    return predefined + [
+        category[0] for category in custom_categories
+    ]
+
+def get_all_categories_for_user(user_id):
+
+    expense_categories = get_categories_for_user(
+        user_id, "expense"
+    )
+
+    income_categories = get_categories_for_user(
+        user_id, "income"
+    )
+
+    # Remove duplicate names while preserving order
+    return list(dict.fromkeys(
+        expense_categories + income_categories
+    ))
+
 def init_db():
     DB_PATH.parent.mkdir(exist_ok=True)
 
@@ -60,6 +130,22 @@ def init_db():
                 email TEXT NOT NULL COLLATE NOCASE UNIQUE,
                 password_hash TEXT NOT NULL,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        
+        # Create custom categories table
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS categories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                name TEXT NOT NULL COLLATE NOCASE,
+                transaction_type TEXT NOT NULL
+                    CHECK(transaction_type IN ('income', 'expense')),
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+
+                FOREIGN KEY (user_id) REFERENCES users(id),
+
+                UNIQUE (user_id, name, transaction_type)
             )
         """)
 
@@ -342,27 +428,16 @@ def add_expense():
         flash("Please log in to continue.", "warning")
         return redirect(url_for("login"))
 
-    # Predefined categories
-    expense_categories = [
-        "Food",
-        "Transport",
-        "Education",
-        "Shopping",
-        "Entertainment",
-        "Healthcare",
-        "Utilities",
-        "Other Expenses"
-    ]
+    # Dynamic Categories
+    expense_categories = get_categories_for_user(
+        session["user_id"],
+        "expense"
+    )
 
-    income_categories = [
-        "Salary",
-        "Freelancing",
-        "Business",
-        "Investment Returns",
-        "Interest",
-        "Refunds",
-        "Other Income"
-    ]
+    income_categories = get_categories_for_user(
+        session["user_id"],
+        "income"
+    )
 
     if request.method == "POST":
 
@@ -408,8 +483,15 @@ def add_expense():
         # Validate category according to transaction type
         if transaction_type == "expense":
             allowed_categories = expense_categories
-        else:
+
+        elif transaction_type == "income":
             allowed_categories = income_categories
+
+        else:
+            allowed_categories = []
+
+        if category not in allowed_categories:
+            errors.append("Please select a valid category.")
 
         if category not in allowed_categories:
             errors.append("Please select a valid category.")
@@ -429,7 +511,9 @@ def add_expense():
         if errors:
             return render_template(
                 "add_expense.html",
-                errors=errors
+                errors=errors,
+                expense_categories=expense_categories,
+                income_categories=income_categories
             )
 
         # Save transaction in database
@@ -471,7 +555,251 @@ def add_expense():
 
         return redirect(url_for("view_expenses"))
 
-    return render_template("add_expense.html")
+    return render_template(
+        "add_expense.html",
+        expense_categories=expense_categories,
+        income_categories=income_categories
+    )
+
+@app.route("/categories", methods=["GET", "POST"])
+@login_required
+def manage_categories():
+
+    if request.method == "POST":
+
+        action = request.form.get("action", "")
+
+        # --------------------------------
+        # ADD CUSTOM CATEGORY
+        # --------------------------------
+
+        if action == "add":
+
+            category_name = request.form.get(
+                "category_name", ""
+            ).strip()
+
+            transaction_type = request.form.get(
+                "transaction_type", ""
+            ).strip()
+
+            errors = []
+
+            # Validate category name
+            if not category_name:
+                errors.append("Category name cannot be empty.")
+
+            elif len(category_name) > 50:
+                errors.append(
+                    "Category name cannot exceed 50 characters."
+                )
+
+            # Validate transaction type
+            if transaction_type not in ["income", "expense"]:
+                errors.append("Please select a valid transaction type.")
+
+            # Existing predefined categories
+            predefined_categories = {
+                "expense": [
+                    "Food",
+                    "Transport",
+                    "Education",
+                    "Shopping",
+                    "Entertainment",
+                    "Healthcare",
+                    "Utilities",
+                    "Other Expenses"
+                ],
+                "income": [
+                    "Salary",
+                    "Freelancing",
+                    "Business",
+                    "Investment Returns",
+                    "Interest",
+                    "Refunds",
+                    "Other Income"
+                ]
+            }
+
+            # Prevent duplicate predefined category names
+            if transaction_type in predefined_categories:
+
+                existing_categories = predefined_categories[
+                    transaction_type
+                ]
+
+                if category_name.casefold() in [
+                    name.casefold()
+                    for name in existing_categories
+                ]:
+                    errors.append(
+                        "This category already exists as a predefined category."
+                    )
+
+            if errors:
+
+                for error in errors:
+                    flash(error, "danger")
+
+                return redirect(url_for("manage_categories"))
+
+            connection = sqlite3.connect(DB_PATH)
+
+            try:
+
+                connection.execute(
+                    """
+                    INSERT INTO categories
+                    (user_id, name, transaction_type)
+                    VALUES (?, ?, ?)
+                    """,
+                    (
+                        session["user_id"],
+                        category_name,
+                        transaction_type
+                    )
+                )
+
+                connection.commit()
+
+                flash(
+                    "Custom category created successfully!",
+                    "success"
+                )
+
+            except sqlite3.IntegrityError:
+
+                flash(
+                    "This custom category already exists.",
+                    "danger"
+                )
+
+            finally:
+                connection.close()
+
+            return redirect(url_for("manage_categories"))
+
+        # --------------------------------
+        # DELETE CUSTOM CATEGORY
+        # --------------------------------
+
+        elif action == "delete":
+
+            category_id = request.form.get(
+                "category_id", type=int
+            )
+
+            if category_id is None:
+                flash("Invalid category selected.", "danger")
+                return redirect(url_for("manage_categories"))
+
+            connection = sqlite3.connect(DB_PATH)
+            connection.row_factory = sqlite3.Row
+
+            try:
+
+                # Retrieve category belonging to logged-in user
+                category = connection.execute(
+                    """
+                    SELECT *
+                    FROM categories
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        category_id,
+                        session["user_id"]
+                    )
+                ).fetchone()
+
+                if category is None:
+
+                    flash(
+                        "Category not found.",
+                        "danger"
+                    )
+
+                else:
+
+                    # Check whether transactions use this category
+                    transaction_count = connection.execute(
+                        """
+                        SELECT COUNT(*)
+                        FROM expenses
+                        WHERE user_id = ?
+                          AND category = ?
+                          AND transaction_type = ?
+                        """,
+                        (
+                            session["user_id"],
+                            category["name"],
+                            category["transaction_type"]
+                        )
+                    ).fetchone()[0]
+
+                    if transaction_count > 0:
+
+                        flash(
+                            "This category is being used by existing transactions. "
+                            "Please reassign those transactions before deleting it.",
+                            "warning"
+                        )
+
+                    else:
+
+                        connection.execute(
+                            """
+                            DELETE FROM categories
+                            WHERE id = ? AND user_id = ?
+                            """,
+                            (
+                                category_id,
+                                session["user_id"]
+                            )
+                        )
+
+                        connection.commit()
+
+                        flash(
+                            "Custom category deleted successfully!",
+                            "success"
+                        )
+
+            finally:
+                connection.close()
+
+            return redirect(url_for("manage_categories"))
+
+        else:
+
+            flash("Invalid action.", "danger")
+            return redirect(url_for("manage_categories"))
+
+    # --------------------------------
+    # DISPLAY CUSTOM CATEGORIES
+    # --------------------------------
+
+    connection = sqlite3.connect(DB_PATH)
+    connection.row_factory = sqlite3.Row
+
+    try:
+
+        categories = connection.execute(
+            """
+            SELECT *
+            FROM categories
+            WHERE user_id = ?
+            ORDER BY transaction_type, name
+            """,
+            (session["user_id"],)
+        ).fetchall()
+
+    finally:
+        connection.close()
+
+    return render_template(
+        "categories.html",
+        categories=categories
+    )
 
 @app.route("/expenses")
 @login_required
@@ -485,9 +813,16 @@ def view_expenses():
     sort_by = request.args.get("sort_by", "transaction_date")
     sort_order = request.args.get("sort_order", "DESC")
     category = request.args.get("category", "all")
+    transaction_type = request.args.get(
+        "transaction_type", "all"
+    )
 
     start_date = request.args.get("start_date", "").strip()
     end_date = request.args.get("end_date", "").strip()
+    
+    available_categories = get_all_categories_for_user(
+        session["user_id"]
+    )
 
     allowed_columns = [
         "transaction_date",
@@ -499,22 +834,17 @@ def view_expenses():
         "DESC"
     ]
 
-    allowed_categories = [
-        "Food",
-        "Transport",
-        "Education",
-        "Shopping",
-        "Entertainment"
-    ]
-
     if sort_by not in allowed_columns:
         sort_by = "transaction_date"
 
     if sort_order not in allowed_orders:
         sort_order = "DESC"
 
-    if category != "all" and category not in allowed_categories:
+    if category != "all" and category not in available_categories:
         category = "all"
+        
+    if transaction_type not in ["all", "income", "expense"]:
+        transaction_type = "all"
 
     errors = []
 
@@ -546,6 +876,11 @@ def view_expenses():
         if category != "all":
             query += " AND category = ?"
             parameters.append(category)
+            
+        if transaction_type != "all":
+
+            query += " AND transaction_type = ?"
+            parameters.append(transaction_type)
 
         if start_date:
             query += " AND transaction_date >= ?"
@@ -574,9 +909,11 @@ def view_expenses():
         sort_by=sort_by,
         sort_order=sort_order,
         category=category,
+        transaction_type=transaction_type,
         start_date=start_date,
         end_date=end_date,
-        errors=errors
+        errors=errors,
+        available_categories=available_categories
     )
     
 
@@ -584,27 +921,16 @@ def view_expenses():
 @login_required
 def edit_expense(expense_id):
 
-    # Predefined categories
-    expense_categories = [
-        "Food",
-        "Transport",
-        "Education",
-        "Shopping",
-        "Entertainment",
-        "Healthcare",
-        "Utilities",
-        "Other Expenses"
-    ]
+    # Loading Dynamic Categories
+    expense_categories = get_categories_for_user(
+        session["user_id"],
+        "expense"
+    )
 
-    income_categories = [
-        "Salary",
-        "Freelancing",
-        "Business",
-        "Investment Returns",
-        "Interest",
-        "Refunds",
-        "Other Income"
-    ]
+    income_categories = get_categories_for_user(
+        session["user_id"],
+        "income"
+    )
 
     # Retrieve the transaction belonging to the logged-in user
     connection = sqlite3.connect(DB_PATH)
@@ -672,8 +998,12 @@ def edit_expense(expense_id):
         # Validate category according to transaction type
         if transaction_type == "expense":
             allowed_categories = expense_categories
-        else:
+
+        elif transaction_type == "income":
             allowed_categories = income_categories
+
+        else:
+            allowed_categories = []
 
         if category not in allowed_categories:
             errors.append("Please select a valid category.")

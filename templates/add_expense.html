@@ -143,27 +143,12 @@
 
     <script>
 
-        // Predefined categories
-        const expenseCategories = [
-            "Food",
-            "Transport",
-            "Education",
-            "Shopping",
-            "Entertainment",
-            "Healthcare",
-            "Utilities",
-            "Other Expenses"
-        ];
+        // Dynamic Categories
+        const expenseCategories =
+            {{ expense_categories | tojson }};
 
-        const incomeCategories = [
-            "Salary",
-            "Freelancing",
-            "Business",
-            "Investment Returns",
-            "Interest",
-            "Refunds",
-            "Other Income"
-        ];
+        const incomeCategories =
+            {{ income_categories | tojson }};
 
         // Get the HTML elements
         const transactionType =
